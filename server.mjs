@@ -6,6 +6,15 @@ import { DatabaseSync } from 'node:sqlite'
 
 const host = '127.0.0.1'
 const port = Number(process.env.PORT || 4173)
+const publicOrigin = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN) : null
+if (publicOrigin && (publicOrigin.protocol !== 'https:' || publicOrigin.origin !== process.env.PUBLIC_ORIGIN)) {
+  throw new Error('PUBLIC_ORIGIN 必須是完整的 HTTPS origin，不含路徑或結尾斜線')
+}
+if (!process.env.ADMIN_PASSWORD) throw new Error('請設定 ADMIN_PASSWORD')
+if (publicOrigin && process.env.ADMIN_PASSWORD.length < 14) {
+  throw new Error('公開模式需要至少 14 字元的管理密碼')
+}
+const secureCookie = publicOrigin ? '; Secure' : ''
 const directory = process.env.BOOKING_DATA || 'data'
 mkdirSync(directory, { recursive: true, mode: 0o700 })
 const db = new DatabaseSync(directory + '/studio.sqlite')
@@ -31,7 +40,6 @@ if (!db.prepare('PRAGMA table_info(classes)').all().some(column => column.name =
 }
 const sessions = new Map()
 const digest = value => createHash('sha256').update(value).digest()
-if (!process.env.ADMIN_PASSWORD) throw new Error('請設定 ADMIN_PASSWORD')
 const password = digest(process.env.ADMIN_PASSWORD)
 const taipei = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -91,7 +99,8 @@ createServer(async (req, res) => {
       return res.end(await readFile(new URL('./public/' + file, import.meta.url)))
     }
     if (!path.startsWith('/api/')) fail(404, '找不到頁面')
-    if (method !== 'GET' && req.headers.origin && req.headers.origin !== 'http://' + req.headers.host) {
+    const expectedOrigin = publicOrigin?.origin || 'http://' + req.headers.host
+    if (method !== 'GET' && (publicOrigin || req.headers.origin) && req.headers.origin !== expectedOrigin) {
       fail(403, '請在本網站操作')
     }
     const token = /(?:^|;\s*)admin_session=([a-f\d]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1]
@@ -106,13 +115,13 @@ createServer(async (req, res) => {
       sessions.delete(token)
       const key = randomBytes(32).toString('hex')
       sessions.set(key, Date.now() + 8 * 3600000)
-      res.setHeader('Set-Cookie', 'admin_session=' + key + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800')
+      res.setHeader('Set-Cookie', 'admin_session=' + key + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800' + secureCookie)
       return send(res, 200, { ok: true })
     }
     if (path.startsWith('/api/admin/') && !admin) fail(401, '請先登入')
     if (path === '/api/admin/logout' && method === 'POST') {
       sessions.delete(token)
-      res.setHeader('Set-Cookie', 'admin_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0')
+      res.setHeader('Set-Cookie', 'admin_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0' + secureCookie)
       return send(res, 200, { ok: true })
     }
     if (method === 'GET' && ['/api/classes', '/api/admin/classes'].includes(path)) {
