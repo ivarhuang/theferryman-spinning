@@ -10,6 +10,8 @@ const dates = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'full', timeZone: 'A
 const timestamp = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Taipei' })
 const taipeiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', dateStyle: 'short' })
 const githubPages = location.hostname.endsWith('.github.io')
+const apiOrigin = githubPages ? document.querySelector('meta[name="booking-api-origin"]').content : ''
+let adminToken = ''
 const choices = new Map()
 const feedback = new Map()
 let editing = null
@@ -59,11 +61,24 @@ function form(fields, label, action) {
   return node
 }
 async function api(path, data, method = 'POST') {
-  const response = await fetch(path, data === undefined ? {} : {
-    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
+  const headers = {}
+  if (data !== undefined) headers['Content-Type'] = 'application/json'
+  if (apiOrigin && adminToken && path.startsWith('/api/admin/')) {
+    headers.Authorization = 'Bearer ' + adminToken
+  }
+  const response = await fetch(apiOrigin + path, {
+    method: data === undefined ? 'GET' : method,
+    headers,
+    body: data === undefined ? undefined : JSON.stringify(data),
+    credentials: apiOrigin ? 'omit' : 'same-origin'
   })
   const body = await response.json()
-  if (!response.ok) throw Object.assign(new Error(body.error), { status: response.status, body })
+  if (!response.ok) {
+    if (response.status === 401 && path.startsWith('/api/admin/')) adminToken = ''
+    throw Object.assign(new Error(body.error), { status: response.status, body })
+  }
+  if (path === '/api/login' && apiOrigin) adminToken = body.token
+  if (path === '/api/admin/logout') adminToken = ''
   return body
 }
 function status(row) {
@@ -218,7 +233,7 @@ function card(row) {
   return panel
 }
 async function refresh(force = false) {
-  if (githubPages) {
+  if (githubPages && !apiOrigin) {
     if (!force) return
     const panel = el('section', '', 'panel')
     if (admin) {

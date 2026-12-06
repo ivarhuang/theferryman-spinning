@@ -4,12 +4,17 @@ import { mkdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 
-const host = '127.0.0.1'
 const port = Number(process.env.PORT || 4173)
 const publicOrigin = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN) : null
 if (publicOrigin && (publicOrigin.protocol !== 'https:' || publicOrigin.origin !== process.env.PUBLIC_ORIGIN)) {
   throw new Error('PUBLIC_ORIGIN 必須是完整的 HTTPS origin，不含路徑或結尾斜線')
 }
+const frontendOrigin = process.env.FRONTEND_ORIGIN
+if (frontendOrigin && (!publicOrigin || new URL(frontendOrigin).origin !== frontendOrigin ||
+    !frontendOrigin.startsWith('https://'))) {
+  throw new Error('跨站部署需要設定正式 HTTPS 的 PUBLIC_ORIGIN 及 FRONTEND_ORIGIN')
+}
+const host = publicOrigin ? process.env.BOOKING_BIND_HOST || '127.0.0.1' : '127.0.0.1'
 if (!process.env.ADMIN_PASSWORD) throw new Error('請設定 ADMIN_PASSWORD')
 if (publicOrigin && process.env.ADMIN_PASSWORD.length < 14) {
   throw new Error('公開模式需要至少 14 字元的管理密碼')
@@ -100,10 +105,25 @@ createServer(async (req, res) => {
     }
     if (!path.startsWith('/api/')) fail(404, '找不到頁面')
     const expectedOrigin = publicOrigin?.origin || 'http://' + req.headers.host
-    if (method !== 'GET' && (publicOrigin || req.headers.origin) && req.headers.origin !== expectedOrigin) {
+    const origin = req.headers.origin
+    const fromFrontend = Boolean(frontendOrigin && origin === frontendOrigin)
+    if (frontendOrigin) res.setHeader('Vary', 'Origin')
+    if (fromFrontend) res.setHeader('Access-Control-Allow-Origin', frontendOrigin)
+    if (method === 'OPTIONS') {
+      if (!fromFrontend) fail(403, '請在本網站操作')
+      res.writeHead(204, {
+        'Access-Control-Allow-Methods': 'GET, POST, DELETE',
+        'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+        'Access-Control-Max-Age': '600'
+      })
+      return res.end()
+    }
+    if (method !== 'GET' && (publicOrigin || origin) && origin !== expectedOrigin && !fromFrontend) {
       fail(403, '請在本網站操作')
     }
-    const token = /(?:^|;\s*)admin_session=([a-f\d]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1]
+    const token = fromFrontend
+      ? /^Bearer ([a-f\d]{64})$/.exec(req.headers.authorization || '')?.[1]
+      : /(?:^|;\s*)admin_session=([a-f\d]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1]
     for (const [key, expiry] of sessions) if (expiry <= Date.now()) sessions.delete(key)
     const admin = sessions.has(token)
 
@@ -115,12 +135,14 @@ createServer(async (req, res) => {
       sessions.delete(token)
       const key = randomBytes(32).toString('hex')
       sessions.set(key, Date.now() + 8 * 3600000)
+      if (fromFrontend) return send(res, 200, { token: key })
       res.setHeader('Set-Cookie', 'admin_session=' + key + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800' + secureCookie)
       return send(res, 200, { ok: true })
     }
     if (path.startsWith('/api/admin/') && !admin) fail(401, '請先登入')
     if (path === '/api/admin/logout' && method === 'POST') {
       sessions.delete(token)
+      if (fromFrontend) return send(res, 200, { ok: true })
       res.setHeader('Set-Cookie', 'admin_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0' + secureCookie)
       return send(res, 200, { ok: true })
     }
