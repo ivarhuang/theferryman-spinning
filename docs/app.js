@@ -82,7 +82,11 @@ async function rpc(name, args = {}) {
   if (staff && !adminToken) throw Object.assign(new Error('請先登入'), { status: 401 })
   try { return await call('/rest/v1/rpc/' + name, args, staff ? adminToken : '') }
   catch (error) {
-    if (staff && error.status === 401) { adminToken = ''; sessionStorage.removeItem('admin_session') }
+    if (staff && error.status === 401) {
+      adminToken = ''
+      sessionStorage.removeItem('admin_session')
+      error.message = '登入已失效或這個帳號不是管理員（' + error.message + '）'
+    }
     throw error
   }
 }
@@ -318,9 +322,16 @@ async function refresh(force = false) {
       login.id = 'login'
       login.append(el('h2', '管理者登入'), form(
         [['email','電子郵件','email'],['password','密碼','password']], '登入',
-        async data => { await signIn(data); notice.textContent = ''; await refresh(true) }))
+        async data => {
+          await signIn(data)
+          notice.textContent = '登入成功，讀取中…'
+          await refresh(true)
+          if (!adminToken) notice.textContent = '登入成功，但這個帳號還不是管理員：請在 Supabase 執行 insert into public.admins 加入此 email'
+          else notice.textContent = ''
+        }))
       root.replaceChildren(login)
     } else notice.textContent = error.message || '無法連線'
+    if (admin && error.status === 401 && force && !root.querySelector('#login')) notice.textContent = error.message
   }
 }
 function showRoute() {
