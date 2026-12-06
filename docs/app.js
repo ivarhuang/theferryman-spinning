@@ -86,7 +86,7 @@ async function rpc(name, args = {}) {
     throw error
   }
 }
-async function login({ email, password }) {
+async function signIn({ email, password }) {
   try {
     const body = await call('/auth/v1/token?grant_type=password', { email: email.trim(), password })
     adminToken = body.access_token
@@ -318,7 +318,7 @@ async function refresh(force = false) {
       login.id = 'login'
       login.append(el('h2', '管理者登入'), form(
         [['email','電子郵件','email'],['password','密碼','password']], '登入',
-        async data => { await login(data); notice.textContent = ''; await refresh(true) }))
+        async data => { await signIn(data); notice.textContent = ''; await refresh(true) }))
       root.replaceChildren(login)
     } else notice.textContent = error.message || '無法連線'
   }
