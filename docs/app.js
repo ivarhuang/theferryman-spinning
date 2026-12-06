@@ -9,6 +9,7 @@ const num = seat => String(seat).padStart(2, '0')
 const dates = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'full', timeZone: 'Asia/Taipei' })
 const timestamp = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Taipei' })
 const taipeiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', dateStyle: 'short' })
+const githubPages = location.hostname.endsWith('.github.io')
 const choices = new Map()
 const feedback = new Map()
 let editing = null
@@ -217,6 +218,22 @@ function card(row) {
   return panel
 }
 async function refresh(force = false) {
+  if (githubPages) {
+    if (!force) return
+    const panel = el('section', '', 'panel')
+    if (admin) {
+      panel.append(el('h2', '管理者登入'),
+        el('p', '公開頁尚未連接訂位伺服器。目前請在執行訂位系統的 Mac 開啟管理後台。', 'meta'))
+      const local = el('a', '開啟這台 Mac 的管理後台')
+      local.href = 'http://127.0.0.1:4173/#admin'
+      panel.append(local)
+    } else {
+      panel.append(el('h2', '線上訂位尚未開放'),
+        el('p', '正式訂位開放後，可在這裡查看課程和選擇車位。', 'meta'))
+    }
+    root.replaceChildren(panel)
+    return
+  }
   const version = routeVersion
   try {
     const rows = await api(endpoint)

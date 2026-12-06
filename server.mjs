@@ -96,7 +96,7 @@ createServer(async (req, res) => {
     if (method === 'GET' && Object.hasOwn(files, path)) {
       const [file, type] = files[path]
       res.setHeader('Content-Type', type + '; charset=utf-8')
-      return res.end(await readFile(new URL('./public/' + file, import.meta.url)))
+      return res.end(await readFile(new URL('./docs/' + file, import.meta.url)))
     }
     if (!path.startsWith('/api/')) fail(404, '找不到頁面')
     const expectedOrigin = publicOrigin?.origin || 'http://' + req.headers.host
