@@ -3,15 +3,15 @@ const notice = document.querySelector('#notice')
 const title = document.querySelector('#page-title')
 const modeLink = document.querySelector('#mode-link')
 let admin
-let endpoint
 let routeVersion = 0
 const num = seat => String(seat).padStart(2, '0')
 const dates = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'full', timeZone: 'Asia/Taipei' })
 const timestamp = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Taipei' })
 const taipeiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', dateStyle: 'short' })
-const githubPages = location.hostname.endsWith('.github.io')
-const apiOrigin = githubPages ? document.querySelector('meta[name="booking-api-origin"]').content : ''
-let adminToken = ''
+const supabaseUrl = document.querySelector('meta[name="supabase-url"]').content.replace(/\/$/, '')
+const supabaseKey = document.querySelector('meta[name="supabase-key"]').content
+const session = JSON.parse(sessionStorage.getItem('admin_session') || 'null')
+let adminToken = session && session.expires > Date.now() ? session.token : ''
 const choices = new Map()
 const feedback = new Map()
 let editing = null
@@ -60,26 +60,44 @@ function form(fields, label, action) {
   })
   return node
 }
-async function api(path, data, method = 'POST') {
-  const headers = {}
-  if (data !== undefined) headers['Content-Type'] = 'application/json'
-  if (apiOrigin && adminToken && path.startsWith('/api/admin/')) {
-    headers.Authorization = 'Bearer ' + adminToken
-  }
-  const response = await fetch(apiOrigin + path, {
-    method: data === undefined ? 'GET' : method,
-    headers,
-    body: data === undefined ? undefined : JSON.stringify(data),
-    credentials: apiOrigin ? 'omit' : 'same-origin'
-  })
-  const body = await response.json()
+async function call(url, payload, token) {
+  let response
+  try {
+    response = await fetch(supabaseUrl + url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: supabaseKey, ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+      body: JSON.stringify(payload),
+      credentials: 'omit'
+    })
+  } catch { throw Object.assign(new Error('無法連線，請稍後再試'), { status: 0 }) }
+  const body = await response.json().catch(() => ({}))
   if (!response.ok) {
-    if (response.status === 401 && path.startsWith('/api/admin/')) adminToken = ''
-    throw Object.assign(new Error(body.error), { status: response.status, body })
+    throw Object.assign(new Error(body.message || body.error_description || body.msg || '系統暫時無法完成操作'),
+      { status: response.status, body })
   }
-  if (path === '/api/login' && apiOrigin) adminToken = body.token
-  if (path === '/api/admin/logout') adminToken = ''
   return body
+}
+async function rpc(name, args = {}) {
+  const staff = name.startsWith('admin_')
+  if (staff && !adminToken) throw Object.assign(new Error('請先登入'), { status: 401 })
+  try { return await call('/rest/v1/rpc/' + name, args, staff ? adminToken : '') }
+  catch (error) {
+    if (staff && error.status === 401) { adminToken = ''; sessionStorage.removeItem('admin_session') }
+    throw error
+  }
+}
+async function login({ email, password }) {
+  try {
+    const body = await call('/auth/v1/token?grant_type=password', { email: email.trim(), password })
+    adminToken = body.access_token
+    sessionStorage.setItem('admin_session', JSON.stringify({ token: adminToken, expires: Date.now() + body.expires_in * 1000 - 60000 }))
+  } catch (error) {
+    throw error.status === 400 ? new Error('帳號或密碼錯誤') : error
+  }
+}
+function logout() {
+  adminToken = ''
+  sessionStorage.removeItem('admin_session')
 }
 function status(row) {
   if (row.state === 'cancelled') return '已取消'
@@ -108,11 +126,15 @@ function roster(row) {
   return section
 }
 async function deleteCourse(row) {
-  const path = endpoint + '/' + row.id
-  let confirmation
+  let confirmation = null
   while (true) {
     try {
-      await api(path, { confirmation }, 'DELETE')
+      const result = await rpc('admin_delete_class', { p_id: row.id, p_confirmation: confirmation })
+      if (result.needs_confirmation) {
+        if (!confirm('這堂課已有 ' + result.count + ' 筆訂位。確定要刪除整堂課及其所有訂位紀錄？')) return
+        confirmation = result.confirmation
+        continue
+      }
       if (editing?.id === row.id) editing = null
       choices.delete(row.id)
       feedback.delete(row.id)
@@ -120,15 +142,15 @@ async function deleteCourse(row) {
       await refresh(true)
       return
     } catch (error) {
-      if (error.status !== 409 || !error.body.confirmation) {
-        notice.textContent = error.message
-        return
-      }
-      if (!confirm(error.message + '。確定要刪除整堂課及其所有訂位紀錄？')) return
-      confirmation = error.body.confirmation
+      notice.textContent = error.message
+      return
     }
   }
 }
+const saveClass = (row, change) => rpc('admin_save_class', {
+  p_id: row.id ?? null, p_date: row.date, p_start: row.start, p_end: row.end,
+  p_state: row.state, p_instructor: row.instructor ?? '', ...Object.fromEntries(Object.entries(change).map(([k, v]) => ['p_' + k, v]))
+})
 function card(row) {
   const panel = el('article', '', 'panel')
   panel.append(el('h3', dates.format(new Date(row.date + 'T00:00:00+08:00'))),
@@ -141,7 +163,10 @@ function card(row) {
   message.setAttribute('role', 'status')
   const reserve = async (seat, kind, data) => {
     try {
-      await api(endpoint + '/' + row.id + '/seats/' + seat + '/' + kind, data)
+      if (kind === 'book') {
+        await rpc(admin ? 'admin_book_seat' : 'book_seat', { p_class: row.id, p_seat: seat, p_name: data.name, p_phone: data.phone })
+      } else if (admin) await rpc('admin_cancel_seat', { p_class: row.id, p_seat: seat })
+      else await rpc('cancel_seat', { p_class: row.id, p_seat: seat, p_name: data.name, p_phone: data.phone })
       feedback.set(row.id, (kind === 'book' ? '訂位成功' : '已取消訂位') +
         ' · ' + row.date + ' ' + row.start + ' · ' + num(seat) + ' 號車')
       choices.delete(row.id)
@@ -193,7 +218,7 @@ function card(row) {
       buttons.replaceChildren()
       message.textContent = ''
       try {
-        const result = await api(endpoint + '/' + row.id + '/cancel', data)
+        const result = await rpc('cancel_by_identity', { p_class: row.id, p_name: data.name, p_phone: data.phone })
         if (result.seats) {
           buttons.append(el('p', '你有多筆訂位，請選擇要取消的車位。'))
           for (const seat of result.seats) buttons.append(button(num(seat) + ' 號車', () => reserve(seat, 'cancel', data)))
@@ -212,7 +237,7 @@ function card(row) {
       button('複製課程', () => { editing = { ...row, id: undefined, state: 'closed' }; void refresh(true) }))
     if (row.state !== 'cancelled') actions.append(button(row.state === 'open' ? '關閉訂位' : '開放訂位', async () => {
       try {
-        await api(endpoint + '/' + row.id, { ...row, state: row.state === 'open' ? 'closed' : 'open' })
+        await saveClass(row, { state: row.state === 'open' ? 'closed' : 'open' })
         await refresh(true)
       } catch (error) { notice.textContent = error.message }
     }))
@@ -233,22 +258,17 @@ function card(row) {
   return panel
 }
 async function refresh(force = false) {
-  if (githubPages && !apiOrigin) {
+  if (!supabaseUrl || !supabaseKey) {
     if (!force) return
     const panel = el('section', '', 'panel')
-    if (admin) {
-      panel.append(el('h2', '管理後台尚未開放'),
-        el('p', '後台上線後，即可在此登入並管理課程與訂位。', 'meta'))
-    } else {
-      panel.append(el('h2', '線上訂位尚未開放'),
-        el('p', '正式訂位開放後，可在這裡查看課程和選擇車位。', 'meta'))
-    }
+    panel.append(el('h2', admin ? '管理後台尚未開放' : '線上訂位尚未開放'),
+      el('p', '正式開放後，可在這裡操作。', 'meta'))
     root.replaceChildren(panel)
     return
   }
   const version = routeVersion
   try {
-    const rows = await api(endpoint)
+    const rows = await rpc(admin ? 'admin_list_classes' : 'list_classes')
     if (version !== routeVersion) return
     const signature = JSON.stringify(rows)
     if (!force && signature === rendered) return
@@ -266,18 +286,19 @@ async function refresh(force = false) {
           ' · 即將開始 ' + rows.filter(row => !row.started && row.state !== 'cancelled').length +
           ' · 開放 ' + rows.filter(row => status(row) === '開放訂位').length +
           ' · 客滿 ' + rows.filter(row => status(row) === '客滿').length))
-      const logout = button('登出', async () => {
-        try { await api('/api/admin/logout', {}); editing = null; await refresh(true) }
-        catch (error) { notice.textContent = error.message }
+      const logoutButton = button('登出', () => {
+        logout()
+        editing = null
+        void refresh(true)
       })
-      summary.append(logout)
+      summary.append(logoutButton)
       root.append(summary)
       const editor = el('section', '', 'panel')
       const row = editing || { date: today, start: '15:00', end: '16:00', state: 'closed' }
       editor.append(el('h2', row.id ? '修改課程' : editing ? '複製課程' : '新增課程'),
         form([['date','課程日期','date',row.date],['start','開始時間','time',row.start],
           ['end','結束時間','time',row.end],['instructor','教練姓名','text',row.instructor],['state','課程狀態','select',row.state]], '儲存課程', async data => {
-          await api(endpoint + (row.id ? '/' + row.id : ''), data)
+          await saveClass(row, { date: data.date, start: data.start, end: data.end, state: data.state, instructor: data.instructor })
           editing = null
           notice.textContent = '課程已儲存'
           await refresh(true)
@@ -296,8 +317,8 @@ async function refresh(force = false) {
       const login = el('section', '', 'panel')
       login.id = 'login'
       login.append(el('h2', '管理者登入'), form(
-        [['username','帳號','text'],['password','密碼','password']], '登入',
-        async data => { await api('/api/login', data); notice.textContent = ''; await refresh(true) }))
+        [['email','電子郵件','email'],['password','密碼','password']], '登入',
+        async data => { await login(data); notice.textContent = ''; await refresh(true) }))
       root.replaceChildren(login)
     } else notice.textContent = error.message || '無法連線'
   }
@@ -305,7 +326,6 @@ async function refresh(force = false) {
 function showRoute() {
   routeVersion++
   admin = location.hash === '#admin'
-  endpoint = (admin ? '/api/admin' : '/api') + '/classes'
   title.textContent = admin ? '課程管理' : '飛輪訂位'
   document.title = 'THE FERRYMAN · ' + title.textContent
   modeLink.href = admin ? '#booking' : '#admin'
