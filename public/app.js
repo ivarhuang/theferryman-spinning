@@ -1,7 +1,10 @@
 const root = document.querySelector('#app')
 const notice = document.querySelector('#notice')
-const admin = location.pathname === '/admin'
-const endpoint = (admin ? '/api/admin' : '/api') + '/classes'
+const title = document.querySelector('#page-title')
+const modeLink = document.querySelector('#mode-link')
+let admin
+let endpoint
+let routeVersion = 0
 const num = seat => String(seat).padStart(2, '0')
 const dates = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'full', timeZone: 'Asia/Taipei' })
 const timestamp = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Taipei' })
@@ -36,8 +39,8 @@ function form(fields, label, action) {
       }
     } else {
       field.type = type
-      field.required = true
-      field.maxLength = name === 'name' ? 60 : 100
+      field.required = name !== 'instructor'
+      field.maxLength = ['name', 'instructor'].includes(name) ? 60 : 100
     }
     field.value = value ?? ''
     wrapper.append(field)
@@ -54,12 +57,12 @@ function form(fields, label, action) {
   })
   return node
 }
-async function api(path, data) {
+async function api(path, data, method = 'POST') {
   const response = await fetch(path, data === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
   })
   const body = await response.json()
-  if (!response.ok) throw Object.assign(new Error(body.error), { status: response.status })
+  if (!response.ok) throw Object.assign(new Error(body.error), { status: response.status, body })
   return body
 }
 function status(row) {
@@ -70,12 +73,53 @@ function status(row) {
 }
 const bike = '<svg viewBox="0 0 32 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="17" r="5"/><circle cx="23" cy="17" r="5"/><path d="m8 17 5-10 6 10H8m11 0 5-12h4M11 7h5M22 5h2"/><path d="M3 23h25"/></svg>'
 const identity = [['name','姓名','text'],['phone','手機號碼','tel']]
+function roster(row) {
+  const section = el('section', '', 'roster')
+  section.dataset.roster = row.id
+  section.append(el('h4', '即時訂位名單'))
+  const active = row.bookings.filter(record => !record.cancelled)
+  if (!active.length) section.append(el('p', '目前沒有訂位。', 'meta'))
+  else {
+    const list = el('ul')
+    for (const record of active) {
+      const item = el('li')
+      item.append(el('strong', num(record.seat) + ' 號 · ' + record.name),
+        el('span', record.phone + ' · ' + timestamp.format(new Date(record.created)), 'meta'))
+      list.append(item)
+    }
+    section.append(list)
+  }
+  return section
+}
+async function deleteCourse(row) {
+  const path = endpoint + '/' + row.id
+  let confirmation
+  while (true) {
+    try {
+      await api(path, { confirmation }, 'DELETE')
+      if (editing?.id === row.id) editing = null
+      choices.delete(row.id)
+      feedback.delete(row.id)
+      notice.textContent = '課程已刪除'
+      await refresh(true)
+      return
+    } catch (error) {
+      if (error.status !== 409 || !error.body.confirmation) {
+        notice.textContent = error.message
+        return
+      }
+      if (!confirm(error.message + '。確定要刪除整堂課及其所有訂位紀錄？')) return
+      confirmation = error.body.confirmation
+    }
+  }
+}
 function card(row) {
   const panel = el('article', '', 'panel')
   panel.append(el('h3', dates.format(new Date(row.date + 'T00:00:00+08:00'))),
     el('p', row.start + '–' + row.end + ' · ' + status(row) + ' · 已訂 ' + row.occupied.length + '／剩餘 ' + (10 - row.occupied.length), 'meta'))
+  if (row.instructor) panel.append(el('p', '教練 ' + row.instructor, 'meta'))
   const map = el('div', '', 'rows')
-  map.append(el('p', 'INSTRUCTOR · 教練'))
+  map.append(el('p', row.instructor ? '教練 · ' + row.instructor : 'INSTRUCTOR · 教練'))
   const selection = el('div')
   const message = el('p', feedback.get(row.id), 'feedback')
   message.setAttribute('role', 'status')
@@ -156,7 +200,8 @@ function card(row) {
         await refresh(true)
       } catch (error) { notice.textContent = error.message }
     }))
-    panel.append(actions)
+    actions.append(button('刪除整堂課', () => void deleteCourse(row), 'danger'))
+    panel.append(roster(row), actions)
     if (row.bookings.some(record => record.cancelled)) {
       const history = el('details')
       history.append(el('summary', '已取消的訂位紀錄'))
@@ -172,11 +217,16 @@ function card(row) {
   return panel
 }
 async function refresh(force = false) {
+  const version = routeVersion
   try {
     const rows = await api(endpoint)
+    if (version !== routeVersion) return
     const signature = JSON.stringify(rows)
     if (!force && signature === rendered) return
-    if (!force && (root.contains(document.activeElement) || root.querySelector('details[open]'))) return
+    if (!force && (root.querySelector('form:focus-within') || root.querySelector('details[open]'))) {
+      if (admin) for (const row of rows) root.querySelector('[data-roster="' + row.id + '"]')?.replaceWith(roster(row))
+      return
+    }
     rendered = signature
     root.replaceChildren()
     if (admin) {
@@ -197,7 +247,7 @@ async function refresh(force = false) {
       const row = editing || { date: today, start: '15:00', end: '16:00', state: 'closed' }
       editor.append(el('h2', row.id ? '修改課程' : editing ? '複製課程' : '新增課程'),
         form([['date','課程日期','date',row.date],['start','開始時間','time',row.start],
-          ['end','結束時間','time',row.end],['state','課程狀態','select',row.state]], '儲存課程', async data => {
+          ['end','結束時間','time',row.end],['instructor','教練姓名','text',row.instructor],['state','課程狀態','select',row.state]], '儲存課程', async data => {
           await api(endpoint + (row.id ? '/' + row.id : ''), data)
           editing = null
           notice.textContent = '課程已儲存'
@@ -211,6 +261,7 @@ async function refresh(force = false) {
     for (const row of rows) grid.append(card(row))
     root.append(grid)
   } catch (error) {
+    if (version !== routeVersion) return
     if (admin && error.status === 401) {
       if (!force && root.querySelector('#login')) return
       const login = el('section', '', 'panel')
@@ -222,5 +273,22 @@ async function refresh(force = false) {
     } else notice.textContent = error.message || '無法連線'
   }
 }
-void refresh(true)
-setInterval(() => void refresh(), 8000)
+function showRoute() {
+  routeVersion++
+  admin = location.hash === '#admin'
+  endpoint = (admin ? '/api/admin' : '/api') + '/classes'
+  title.textContent = admin ? '課程管理' : '飛輪訂位'
+  document.title = 'THE FERRYMAN · ' + title.textContent
+  modeLink.href = admin ? '#booking' : '#admin'
+  modeLink.textContent = admin ? '返回訂位' : '管理者'
+  choices.clear()
+  feedback.clear()
+  editing = null
+  rendered = ''
+  root.replaceChildren()
+  notice.textContent = ''
+  void refresh(true)
+}
+window.addEventListener('hashchange', showRoute)
+showRoute()
+setInterval(() => void refresh(), 5000)

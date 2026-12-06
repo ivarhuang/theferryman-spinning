@@ -13,8 +13,12 @@ db.exec(`
   PRAGMA foreign_keys = ON;
   CREATE TABLE IF NOT EXISTS classes (
     id INTEGER PRIMARY KEY, date TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL,
-    state TEXT NOT NULL
+    state TEXT NOT NULL, instructor TEXT NOT NULL DEFAULT ''
   );
+  CREATE TABLE IF NOT EXISTS class_sequence (next_id INTEGER NOT NULL);
+  INSERT INTO class_sequence
+    SELECT COALESCE(MAX(classes.id),0)+1 FROM classes
+    HAVING NOT EXISTS (SELECT 1 FROM class_sequence);
   CREATE TABLE IF NOT EXISTS bookings (
     id INTEGER PRIMARY KEY, class_id INTEGER NOT NULL REFERENCES classes(id),
     seat INTEGER NOT NULL CHECK(seat BETWEEN 1 AND 10),
@@ -22,6 +26,9 @@ db.exec(`
   );
   CREATE UNIQUE INDEX IF NOT EXISTS occupied ON bookings(class_id, seat) WHERE cancelled IS NULL;
 `)
+if (!db.prepare('PRAGMA table_info(classes)').all().some(column => column.name === 'instructor')) {
+  db.exec("ALTER TABLE classes ADD COLUMN instructor TEXT NOT NULL DEFAULT ''")
+}
 const sessions = new Map()
 const digest = value => createHash('sha256').update(value).digest()
 if (!process.env.ADMIN_PASSWORD) throw new Error('請設定 ADMIN_PASSWORD')
@@ -33,7 +40,7 @@ const taipei = new Intl.DateTimeFormat('sv-SE', {
 const now = () => taipei.format(new Date())
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }) }
 const files = {
-  '/': ['index.html', 'text/html'], '/admin': ['admin.html', 'text/html'],
+  '/': ['index.html', 'text/html'],
   '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css']
 }
 const send = (res, status, data) => {
@@ -74,6 +81,10 @@ createServer(async (req, res) => {
   try {
     const path = new URL(req.url, 'http://localhost').pathname
     const method = req.method
+    if (method === 'GET' && path === '/admin') {
+      res.writeHead(302, { Location: '/#admin' })
+      return res.end()
+    }
     if (method === 'GET' && Object.hasOwn(files, path)) {
       const [file, type] = files[path]
       res.setHeader('Content-Type', type + '; charset=utf-8')
@@ -115,8 +126,37 @@ createServer(async (req, res) => {
       }))
     }
     const classMatch = /^\/api\/admin\/classes(?:\/(\d+))?$/.exec(path)
+    if (classMatch?.[1] && method === 'DELETE') {
+      const body = await readBody(req)
+      const id = Number(classMatch[1])
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        course(id)
+        const active = db.prepare(
+          'SELECT id FROM bookings WHERE class_id=? AND cancelled IS NULL ORDER BY id'
+        ).all(id)
+        const confirmation = digest(JSON.stringify(active)).toString('hex')
+        if (active.length && body.confirmation !== confirmation) {
+          db.exec('ROLLBACK')
+          return send(res, 409, {
+            error: '這堂課已有 ' + active.length + ' 筆訂位',
+            count: active.length, confirmation
+          })
+        }
+        db.prepare('DELETE FROM bookings WHERE class_id=?').run(id)
+        db.prepare('DELETE FROM classes WHERE id=?').run(id)
+        db.exec('COMMIT')
+      } catch (error) {
+        db.exec('ROLLBACK')
+        throw error
+      }
+      return send(res, 200, { ok: true })
+    }
     if (classMatch && method === 'POST') {
       const body = await readBody(req)
+      const previous = classMatch[1] ? course(Number(classMatch[1])) : null
+      const instructor = String(body.instructor ?? previous?.instructor ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ')
+      if (instructor.length > 60) fail(400, '教練姓名最多 60 個字')
       const date = String(body.date ?? '')
       const start = String(body.start ?? '')
       const end = String(body.end ?? '')
@@ -126,13 +166,23 @@ createServer(async (req, res) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+calendar) ||
           calendar.toISOString().slice(0, 10) !== date || !time.test(start) || !time.test(end) ||
           start >= end || !['open', 'closed', 'cancelled'].includes(state)) fail(400, '請確認日期、時段與課程狀態')
-      if (classMatch[1]) {
-        const row = course(Number(classMatch[1]))
-        db.prepare('UPDATE classes SET date=?, start=?, end=?, state=? WHERE id=?').run(date, start, end, state, row.id)
-        return send(res, 200, { id: row.id })
+      if (previous) {
+        db.prepare('UPDATE classes SET date=?, start=?, end=?, state=?, instructor=? WHERE id=?')
+          .run(date, start, end, state, instructor, previous.id)
+        return send(res, 200, { id: previous.id })
       }
-      const result = db.prepare('INSERT INTO classes(date,start,end,state) VALUES(?,?,?,?)').run(date, start, end, state)
-      return send(res, 201, { id: result.lastInsertRowid })
+      db.exec('BEGIN IMMEDIATE')
+      let id
+      try {
+        id = db.prepare('UPDATE class_sequence SET next_id=next_id+1 RETURNING next_id-1 AS id').get().id
+        db.prepare('INSERT INTO classes(id,date,start,end,state,instructor) VALUES(?,?,?,?,?,?)')
+          .run(id, date, start, end, state, instructor)
+        db.exec('COMMIT')
+      } catch (error) {
+        db.exec('ROLLBACK')
+        throw error
+      }
+      return send(res, 201, { id })
     }
     const cancellation = /^\/api\/classes\/(\d+)\/cancel$/.exec(path)
     if (cancellation && method === 'POST') {
