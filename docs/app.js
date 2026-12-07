@@ -1,4 +1,4 @@
-import { createSmoke } from './smoke.js?v=7'
+import { createSmoke } from './smoke.js?v=8'
 const root = document.querySelector('#app')
 const notice = document.querySelector('#notice')
 const title = document.querySelector('#page-title')
@@ -225,7 +225,7 @@ function syncView() {
     if (!smoke) smokeFailed = true
   }
   smokeCanvas.hidden = !on || smokeFailed
-  smoke?.setDensity(stage ? .5 : 1)       // 選位頁煙霧濃度較低
+  smoke?.setDensity(stage ? .35 : 1)       // 選位頁煙霧濃度較低
   if (on && smoke) smoke.start()
   else smoke?.stop()
 }
@@ -269,10 +269,20 @@ function cancelDetails(row, message, reserve) {
   }), buttons)
   return cancel
 }
-const bikeSvg = '<svg viewBox="0 0 60 120" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8h48M8 8v11M52 8v11"/><rect x="21" y="12" width="18" height="12" rx="3"/><path d="M30 24v12"/><rect x="22" y="36" width="16" height="46" rx="8"/><rect x="26" y="45" width="8" height="18" rx="4"/><path d="M6 67h48"/><rect x="2" y="62" width="11" height="10" rx="2"/><rect x="47" y="62" width="11" height="10" rx="2"/><path d="M30 82v6"/><rect x="20" y="88" width="20" height="22" rx="8"/><path d="M14 116h32"/></svg>'
-const chevron = dir => '<svg viewBox="0 0 16 8" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="' + (dir === 'up' ? 'M2 7l6-5 6 5' : 'M2 1l6 5 6-5') + '"/></svg>'
 const stepNext = new Set()
 const monthShort = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Taipei', month: 'short' })
+const weekdayShort = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Taipei', weekday: 'short' })
+const gallery = './assets/gallery/'
+function picture(file, className) {
+  const image = new Image()
+  image.src = gallery + file
+  image.alt = ''
+  image.decoding = 'async'
+  image.draggable = false
+  if (className) image.className = className
+  return image
+}
+const minutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3))
 function seatStage(row) {
   const day = new Date(row.date + 'T00:00:00+08:00')
   const left = 10 - row.occupied.length
@@ -282,51 +292,42 @@ function seatStage(row) {
     stepNext.delete(row.id)
     if (!feedback.get(row.id)) feedback.set(row.id, '這個車位剛剛已被預約，請選擇其他車位')
   }
-  const stage = el('section', '', 'seat-stage')
-  const info = el('div', '', 'seat-info')
-  const heading = el('h1', '', 'mask')
-  heading.append(el('span', 'Choose Your Ride.'))
-  const when = el('p', '', 'seat-date')
-  when.append(el('span', String(Number(row.date.slice(8))) + ' ' + monthShort.format(day).toUpperCase() + '.'))
-  info.append(button('← 返回課程列表', () => { selected = null; revealed.clear(); stepNext.delete(row.id); syncView(); void refresh(true) }, 'back'),
-    heading, el('p', '選擇你的專屬車位', 'zh'), when,
-    el('p', weekdayName.format(day).toUpperCase() + ' / ' + row.date.slice(0, 4), 'dow'),
-    el('h2', 'INDOOR CYCLING'), el('p', row.start + ' - ' + row.end, 'time'))
-  if (row.instructor) info.append(el('p', 'COACH / ' + row.instructor.toUpperCase(), 'coach'))
-  info.append(el('p', left + ' / 10 BIKES', 'bikes'))
-  const studio = el('div', '', 'studio')
-  const coach = el('div', '', 'stage')
-  coach.append(el('p', row.instructor ? 'INSTRUCTOR / ' + row.instructor.toUpperCase() : 'INSTRUCTOR', 'coach-label'))
-  const coachBike = el('div', '', 'coach-bike')
-  coachBike.innerHTML = bikeSvg
-  const light = el('div', '', 'beams')
-  light.innerHTML = '<svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path d="M50 0L8 40M50 0L92 40M50 0L30 40M50 0L70 40" stroke="currentColor" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".38"/><path d="M0 39.5H100" stroke="currentColor" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>'
-  const down = el('span', '', 'coach-dir')
-  down.innerHTML = chevron('down')
-  coach.append(coachBike, down, light)
-  const layout = el('div', '', 'bike-rows')
-  const readout = el('p', '', 'pick')
+  const page = el('section', '', 'gallery-page')
+  // 左：藝術主標題
+  const side = el('aside', '', 'g-left')
+  const title = el('h1')
+  title.append(el('span', 'The'), el('span', 'Gallery'))
+  side.append(button('← 返回課程列表', () => { selected = null; revealed.clear(); stepNext.delete(row.id); syncView(); void refresh(true) }, 'back'),
+    el('p', 'RESERVE YOUR RIDE', 'kicker'), title, el('p', '選擇你的車位', 'zh'), el('i', '', 'dash'))
+  // 中：展覽空間
+  const center = el('div', '', 'g-center')
+  const stage = el('div', '', 'g-stage')
+  const coach = el('div', '', 'g-coach')
+  coach.append(el('p', 'INSTRUCTOR', 'coach-tag'), picture('bike_instructor.png'))
+  stage.append(coach)
+  const readout = el('p', '', 'g-number')
   const next = button('下一步', () => {
     if (!choices.has(row.id)) return
     stepNext.add(row.id)
     void refresh(true)
   }, 'primary next')
+  const checkout = el('div', '', 'checkout')
   const message = el('p', feedback.get(row.id), 'feedback')
   message.setAttribute('role', 'status')
   const reserve = makeReserve(row, message)
   const sync = () => {
     const seat = choices.get(row.id)
-    for (const item of layout.querySelectorAll('.bike')) {
+    for (const item of stage.querySelectorAll('.bike')) {
       const active = Number(item.dataset.seat) === seat
       item.classList.toggle('selected', active)
       item.setAttribute('aria-pressed', String(active))
     }
-    readout.textContent = seat ? 'BIKE ' + num(seat) : '尚未選擇車位'
+    readout.textContent = seat ? num(seat) : '—'
     readout.classList.toggle('empty', !seat)
     next.disabled = !seat
   }
-  for (const seats of [[1,2,3,4],[5,6,7],[8,9,10]]) {
-    const line = el('div', '', 'bike-row')
+  ;[[1,2,3,4],[5,6,7],[8,9,10]].forEach((seats, index) => {
+    const line = el('div', '', 'g-row r' + (index + 1))
     for (const seat of seats) {
       const taken = row.occupied.includes(seat)
       const node = el('button', '', 'bike' + (taken ? ' taken' : ''))
@@ -335,7 +336,9 @@ function seatStage(row) {
       node.disabled = taken || !canBook
       node.setAttribute('aria-label', num(seat) + ' 號車，' + (taken ? '已預約' : '空位'))
       node.setAttribute('aria-pressed', 'false')
-      node.innerHTML = '<i class="dir">' + chevron('up') + '</i><span class="bike-art">' + bikeSvg + '</span><b>' + num(seat) + '</b>'
+      const frame = el('span', '', 'bike-frame')
+      frame.append(picture('bike_student.png', 'off'), picture('bike_selected.png', 'on'))
+      node.append(frame, el('b', num(seat)))
       node.addEventListener('click', () => {
         choices.set(row.id, seat)
         stepNext.delete(row.id)
@@ -344,21 +347,27 @@ function seatStage(row) {
       })
       line.append(node)
     }
-    layout.append(line)
-  }
-  const checkout = el('div', '', 'checkout')
-  const bar = el('div', '', 'pick-bar')
-  bar.append(readout, next)
-  studio.append(coach, layout, bar, message, checkout)
+    stage.append(line)
+  })
+  center.append(stage)
+  // 右：課程資訊與已選車位
+  const info = el('aside', '', 'g-right')
+  const when = el('p', '', 'g-date')
+  when.append(el('span', monthShort.format(day).toUpperCase() + ' ' + Number(row.date.slice(8))),
+    el('small', weekdayShort.format(day).toUpperCase()))
+  const length = minutes(row.end) - minutes(row.start)
+  info.append(when, el('p', row.start + ' — ' + row.end, 'g-time'), el('p', 'INDOOR CYCLING', 'g-course'))
+  if (row.instructor) info.append(el('p', 'COACH / ' + row.instructor.toUpperCase(), 'g-coach-name'))
+  info.append(el('p', left + ' spots　|　' + length + ' min', 'g-meta'), el('i', '', 'g-rule'),
+    el('p', '已選擇車位', 'g-label'), readout, next, checkout, message)
   sync()
   const picked = choices.get(row.id)
   if (picked && stepNext.has(row.id)) {
-    checkout.append(el('h3', 'BIKE ' + num(picked) + ' · 填寫資料確認訂位'),
-      form(identity, '確認訂位 · ' + num(picked) + ' 號車', data => reserve(picked, 'book', data)))
+    checkout.append(form(identity, '確認訂位 · ' + num(picked) + ' 號車', data => reserve(picked, 'book', data)))
   }
-  stage.append(info, el('span', '', 'rule'), studio)
-  if (row.occupied.length) stage.append(cancelDetails(row, message, reserve))
-  return stage
+  page.append(side, center, info)
+  if (row.occupied.length) page.append(cancelDetails(row, message, reserve))
+  return page
 }
 function card(row) {
   const panel = el('article', '', 'panel')
