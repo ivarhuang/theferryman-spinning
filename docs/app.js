@@ -1,4 +1,4 @@
-import { createSmoke } from './smoke.js?v=6'
+import { createSmoke } from './smoke.js?v=7'
 const root = document.querySelector('#app')
 const notice = document.querySelector('#notice')
 const title = document.querySelector('#page-title')
@@ -216,28 +216,23 @@ let smoke = null
 let smokeFailed = false
 function syncView() {
   const list = route === 'booking' && selected == null
+  const stage = route === 'booking' && selected != null
   document.body.classList.toggle('booking-list', list)
-  if (list && !smoke && !smokeFailed) {
+  document.body.classList.toggle('booking-seat', stage)
+  const on = list || stage
+  if (on && !smoke && !smokeFailed) {
     smoke = createSmoke(smokeCanvas, () => { smokeFailed = true; document.body.classList.add('no-webgl') })
     if (!smoke) smokeFailed = true
   }
-  smokeCanvas.hidden = !list || smokeFailed
-  if (list && smoke) smoke.start()
+  smokeCanvas.hidden = !on || smokeFailed
+  smoke?.setDensity(stage ? .5 : 1)       // 選位頁煙霧濃度較低
+  if (on && smoke) smoke.start()
   else smoke?.stop()
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) smoke?.stop(); else syncView() })
 window.addEventListener('resize', () => { if (smoke && matchMedia('(prefers-reduced-motion: reduce)').matches) smoke.draw() })
-function card(row) {
-  const panel = el('article', '', 'panel')
-  panel.append(el('h3', dates.format(new Date(row.date + 'T00:00:00+08:00'))),
-    el('p', row.start + '–' + row.end + ' · ' + status(row) + ' · 已訂 ' + row.occupied.length + '／剩餘 ' + (10 - row.occupied.length), 'meta'))
-  if (row.instructor) panel.append(el('p', '教練 ' + row.instructor, 'meta'))
-  const map = el('div', '', 'rows')
-  map.append(el('p', row.instructor ? 'INSTRUCTOR · ' + row.instructor : 'INSTRUCTOR'))
-  const selection = el('div')
-  const message = el('p', feedback.get(row.id), 'feedback')
-  message.setAttribute('role', 'status')
-  const reserve = async (seat, kind, data) => {
+function makeReserve(row, message) {
+  return async (seat, kind, data) => {
     try {
       if (kind === 'book') {
         await rpc(admin ? 'admin_book_seat' : 'book_seat', { p_class: row.id, p_seat: seat, p_name: data.name, p_phone: data.phone })
@@ -253,6 +248,129 @@ function card(row) {
       else message.textContent = error.message
     }
   }
+}
+function cancelDetails(row, message, reserve) {
+  const cancel = el('details')
+  const buttons = el('div', '', 'actions')
+  cancel.append(el('summary', '取消我的訂位'), form(identity, '取消訂位', async data => {
+    buttons.replaceChildren()
+    message.textContent = ''
+    try {
+      const result = await rpc('cancel_by_identity', { p_class: row.id, p_name: data.name, p_phone: data.phone })
+      if (result.seats) {
+        buttons.append(el('p', '你有多筆訂位，請選擇要取消的車位。'))
+        for (const seat of result.seats) buttons.append(button(num(seat) + ' 號車', () => reserve(seat, 'cancel', data)))
+        return
+      }
+      feedback.set(row.id, '已取消訂位 · ' + row.date + ' ' + row.start + ' · ' + num(result.seat) + ' 號車')
+      choices.delete(row.id)
+      await refresh(true)
+    } catch (error) { message.textContent = error.message }
+  }), buttons)
+  return cancel
+}
+const bikeSvg = '<svg viewBox="0 0 60 120" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8h48M8 8v11M52 8v11"/><rect x="21" y="12" width="18" height="12" rx="3"/><path d="M30 24v12"/><rect x="22" y="36" width="16" height="46" rx="8"/><rect x="26" y="45" width="8" height="18" rx="4"/><path d="M6 67h48"/><rect x="2" y="62" width="11" height="10" rx="2"/><rect x="47" y="62" width="11" height="10" rx="2"/><path d="M30 82v6"/><rect x="20" y="88" width="20" height="22" rx="8"/><path d="M14 116h32"/></svg>'
+const chevron = dir => '<svg viewBox="0 0 16 8" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="' + (dir === 'up' ? 'M2 7l6-5 6 5' : 'M2 1l6 5 6-5') + '"/></svg>'
+const stepNext = new Set()
+const monthShort = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Taipei', month: 'short' })
+function seatStage(row) {
+  const day = new Date(row.date + 'T00:00:00+08:00')
+  const left = 10 - row.occupied.length
+  const canBook = !row.started && row.state === 'open'
+  if (choices.has(row.id) && (row.occupied.includes(choices.get(row.id)) || !canBook)) {
+    choices.delete(row.id)
+    stepNext.delete(row.id)
+    if (!feedback.get(row.id)) feedback.set(row.id, '這個車位剛剛已被預約，請選擇其他車位')
+  }
+  const stage = el('section', '', 'seat-stage')
+  const info = el('div', '', 'seat-info')
+  const heading = el('h1', '', 'mask')
+  heading.append(el('span', 'Choose Your Ride.'))
+  const when = el('p', '', 'seat-date')
+  when.append(el('span', String(Number(row.date.slice(8))) + ' ' + monthShort.format(day).toUpperCase() + '.'))
+  info.append(button('← 返回課程列表', () => { selected = null; revealed.clear(); stepNext.delete(row.id); syncView(); void refresh(true) }, 'back'),
+    heading, el('p', '選擇你的專屬車位', 'zh'), when,
+    el('p', weekdayName.format(day).toUpperCase() + ' / ' + row.date.slice(0, 4), 'dow'),
+    el('h2', 'INDOOR CYCLING'), el('p', row.start + ' - ' + row.end, 'time'))
+  if (row.instructor) info.append(el('p', 'COACH / ' + row.instructor.toUpperCase(), 'coach'))
+  info.append(el('p', left + ' / 10 BIKES', 'bikes'))
+  const studio = el('div', '', 'studio')
+  const coach = el('div', '', 'stage')
+  coach.append(el('p', row.instructor ? 'INSTRUCTOR / ' + row.instructor.toUpperCase() : 'INSTRUCTOR', 'coach-label'))
+  const coachBike = el('div', '', 'coach-bike')
+  coachBike.innerHTML = bikeSvg
+  const light = el('div', '', 'beams')
+  light.innerHTML = '<svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path d="M50 0L8 40M50 0L92 40M50 0L30 40M50 0L70 40" stroke="currentColor" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".38"/><path d="M0 39.5H100" stroke="currentColor" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>'
+  const down = el('span', '', 'coach-dir')
+  down.innerHTML = chevron('down')
+  coach.append(coachBike, down, light)
+  const layout = el('div', '', 'bike-rows')
+  const readout = el('p', '', 'pick')
+  const next = button('下一步', () => {
+    if (!choices.has(row.id)) return
+    stepNext.add(row.id)
+    void refresh(true)
+  }, 'primary next')
+  const message = el('p', feedback.get(row.id), 'feedback')
+  message.setAttribute('role', 'status')
+  const reserve = makeReserve(row, message)
+  const sync = () => {
+    const seat = choices.get(row.id)
+    for (const item of layout.querySelectorAll('.bike')) {
+      const active = Number(item.dataset.seat) === seat
+      item.classList.toggle('selected', active)
+      item.setAttribute('aria-pressed', String(active))
+    }
+    readout.textContent = seat ? 'BIKE ' + num(seat) : '尚未選擇車位'
+    readout.classList.toggle('empty', !seat)
+    next.disabled = !seat
+  }
+  for (const seats of [[1,2,3,4],[5,6,7],[8,9,10]]) {
+    const line = el('div', '', 'bike-row')
+    for (const seat of seats) {
+      const taken = row.occupied.includes(seat)
+      const node = el('button', '', 'bike' + (taken ? ' taken' : ''))
+      node.type = 'button'
+      node.dataset.seat = seat
+      node.disabled = taken || !canBook
+      node.setAttribute('aria-label', num(seat) + ' 號車，' + (taken ? '已預約' : '空位'))
+      node.setAttribute('aria-pressed', 'false')
+      node.innerHTML = '<i class="dir">' + chevron('up') + '</i><span class="bike-art">' + bikeSvg + '</span><b>' + num(seat) + '</b>'
+      node.addEventListener('click', () => {
+        choices.set(row.id, seat)
+        stepNext.delete(row.id)
+        sync()
+        checkout.replaceChildren()
+      })
+      line.append(node)
+    }
+    layout.append(line)
+  }
+  const checkout = el('div', '', 'checkout')
+  const bar = el('div', '', 'pick-bar')
+  bar.append(readout, next)
+  studio.append(coach, layout, bar, message, checkout)
+  sync()
+  const picked = choices.get(row.id)
+  if (picked && stepNext.has(row.id)) {
+    checkout.append(el('h3', 'BIKE ' + num(picked) + ' · 填寫資料確認訂位'),
+      form(identity, '確認訂位 · ' + num(picked) + ' 號車', data => reserve(picked, 'book', data)))
+  }
+  stage.append(info, el('span', '', 'rule'), studio)
+  if (row.occupied.length) stage.append(cancelDetails(row, message, reserve))
+  return stage
+}
+function card(row) {
+  const panel = el('article', '', 'panel')
+  panel.append(el('h3', dates.format(new Date(row.date + 'T00:00:00+08:00'))),
+    el('p', row.start + '–' + row.end + ' · ' + status(row) + ' · 已訂 ' + row.occupied.length + '／剩餘 ' + (10 - row.occupied.length), 'meta'))
+  if (row.instructor) panel.append(el('p', '教練 ' + row.instructor, 'meta'))
+  const map = el('div', '', 'rows')
+  map.append(el('p', row.instructor ? 'INSTRUCTOR · ' + row.instructor : 'INSTRUCTOR'))
+  const selection = el('div')
+  const message = el('p', feedback.get(row.id), 'feedback')
+  message.setAttribute('role', 'status')
+  const reserve = makeReserve(row, message)
   function select(seat) {
     choices.set(row.id, seat)
     for (const item of map.querySelectorAll('button')) {
@@ -287,26 +405,7 @@ function card(row) {
   }
   panel.append(map, el('p', '白框 可預約　深灰 已預約　紅色 已選擇', 'legend'), message, selection)
   if (choices.has(row.id)) select(choices.get(row.id))
-  if (!admin && row.occupied.length) {
-    const cancel = el('details')
-    const buttons = el('div', '', 'actions')
-    cancel.append(el('summary', '取消我的訂位'), form(identity, '取消訂位', async data => {
-      buttons.replaceChildren()
-      message.textContent = ''
-      try {
-        const result = await rpc('cancel_by_identity', { p_class: row.id, p_name: data.name, p_phone: data.phone })
-        if (result.seats) {
-          buttons.append(el('p', '你有多筆訂位，請選擇要取消的車位。'))
-          for (const seat of result.seats) buttons.append(button(num(seat) + ' 號車', () => reserve(seat, 'cancel', data)))
-          return
-        }
-        feedback.set(row.id, '已取消訂位 · ' + row.date + ' ' + row.start + ' · ' + num(result.seat) + ' 號車')
-        choices.delete(row.id)
-        await refresh(true)
-      } catch (error) { message.textContent = error.message }
-    }), buttons)
-    panel.append(cancel)
-  }
+  if (!admin && row.occupied.length) panel.append(cancelDetails(row, message, reserve))
   if (admin) {
     const actions = el('div', '', 'actions')
     actions.append(button('修改課程', () => { editing = row; void refresh(true) }),
@@ -392,7 +491,7 @@ async function refresh(force = false) {
       const row = rows.find(item => item.id === selected)
       if (!row && selected != null) { selected = null; syncView() }
       if (row) {
-        root.append(button('← 返回課程列表', () => { selected = null; revealed.clear(); syncView(); void refresh(true) }, 'back'), card(row))
+        root.append(seatStage(row))
       } else if (rows.length) root.append(courseList(rows))
     }
   } catch (error) {

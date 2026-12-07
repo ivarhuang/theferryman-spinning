@@ -9,6 +9,7 @@ precision mediump float;
 uniform vec2 r;
 uniform float t;
 uniform float oct;
+uniform float dens;
 
 float hash(vec2 p){
   p = fract(p * vec2(123.34, 456.21));
@@ -56,7 +57,7 @@ void main(){
   float dist = abs(o.x * asp * dn.y - o.y * dn.x);
   float band = exp(-dist * dist * 2.4);
   float amount = body * (.1 + .9 * band);
-  float shade = .045 + amount * .32;             // 黑白灰，最亮約 #5a5a5a
+  float shade = .045 + amount * .32 * dens;             // 黑白灰，最亮約 #5a5a5a
   float vig = smoothstep(1.25, .35, length((uv - .5) * vec2(1., 1.1)));
   shade *= mix(.55, 1., vig);
   shade += (hash(gl_FragCoord.xy + fract(t)) - .5) / 255.;   // 抖色，避免色帶
@@ -93,6 +94,8 @@ export function createSmoke(canvas, onFail) {
   const uR = gl.getUniformLocation(program, 'r')
   const uT = gl.getUniformLocation(program, 't')
   const uO = gl.getUniformLocation(program, 'oct')
+  const uD = gl.getUniformLocation(program, 'dens')
+  let density = 1
 
   let running = false
   let frame = 0
@@ -118,6 +121,7 @@ export function createSmoke(canvas, onFail) {
     gl.uniform2f(uR, canvas.width, canvas.height)
     gl.uniform1f(uT, clock)
     gl.uniform1f(uO, settings().octaves)
+    gl.uniform1f(uD, density)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
   function tick(now) {
@@ -142,5 +146,9 @@ export function createSmoke(canvas, onFail) {
     running = false
     cancelAnimationFrame(frame)
   }
-  return { start, stop, draw, canvas }
+  function setDensity(value) {
+    density = value
+    if (!running && !canvas.hidden && reduced.matches) draw()
+  }
+  return { start, stop, draw, canvas, setDensity }
 }
