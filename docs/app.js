@@ -3,6 +3,8 @@ const notice = document.querySelector('#notice')
 const title = document.querySelector('#page-title')
 const modeLink = document.querySelector('#mode-link')
 let admin
+let route = 'home'
+let selected = null
 let routeVersion = 0
 const num = seat => String(seat).padStart(2, '0')
 const dates = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'full', timeZone: 'Asia/Taipei' })
@@ -109,7 +111,6 @@ function status(row) {
   if (row.state !== 'open') return '關閉訂位'
   return row.occupied.length === 10 ? '客滿' : '開放訂位'
 }
-const bike = '<svg viewBox="0 0 32 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="17" r="5"/><circle cx="23" cy="17" r="5"/><path d="m8 17 5-10 6 10H8m11 0 5-12h4M11 7h5M22 5h2"/><path d="M3 23h25"/></svg>'
 const identity = [['name','姓名','text'],['phone','手機號碼','tel']]
 function roster(row) {
   const section = el('section', '', 'roster')
@@ -155,13 +156,39 @@ const saveClass = (row, change) => rpc('admin_save_class', {
   p_id: row.id ?? null, p_date: row.date, p_start: row.start, p_end: row.end,
   p_state: row.state, p_instructor: row.instructor ?? '', ...Object.fromEntries(Object.entries(change).map(([k, v]) => ['p_' + k, v]))
 })
+const dayFormat = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit' })
+const weekdayFormat = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', weekday: 'narrow' })
+function courseList(rows) {
+  const list = el('ul', '', 'courses')
+  const head = el('li', '', 'head')
+  for (const label of ['日期', '時間', '課程', '狀態', '操作']) head.append(el('span', label))
+  list.append(head)
+  for (const row of rows) {
+    const day = new Date(row.date + 'T00:00:00+08:00')
+    const left = 10 - row.occupied.length
+    const item = el('li')
+    const name = el('span', 'INDOOR CYCLING', 'name')
+    if (row.instructor) name.append(el('small', '教練 ' + row.instructor))
+    const full = row.occupied.length >= 10
+    const open = row.state === 'open' && !full
+    item.append(el('span', dayFormat.format(day) + '（' + weekdayFormat.format(day) + '）', 'date'),
+      el('span', row.start + '–' + row.end, 'time'), name,
+      el('span', full ? '已額滿' : row.state === 'open' ? '剩餘 ' + left + ' 個車位' : '暫停訂位',
+        'state' + (full ? ' full' : left <= 3 && open ? ' low' : '')))
+    const action = button(open ? '立即預約' : full ? '客滿（停用）' : '停用', () => { selected = row.id; void refresh(true) }, open ? 'go' : '')
+    action.disabled = !open
+    item.append(action)
+    list.append(item)
+  }
+  return list
+}
 function card(row) {
   const panel = el('article', '', 'panel')
   panel.append(el('h3', dates.format(new Date(row.date + 'T00:00:00+08:00'))),
     el('p', row.start + '–' + row.end + ' · ' + status(row) + ' · 已訂 ' + row.occupied.length + '／剩餘 ' + (10 - row.occupied.length), 'meta'))
   if (row.instructor) panel.append(el('p', '教練 ' + row.instructor, 'meta'))
   const map = el('div', '', 'rows')
-  map.append(el('p', row.instructor ? '教練 · ' + row.instructor : 'INSTRUCTOR · 教練'))
+  map.append(el('p', row.instructor ? 'INSTRUCTOR · ' + row.instructor : 'INSTRUCTOR'))
   const selection = el('div')
   const message = el('p', feedback.get(row.id), 'feedback')
   message.setAttribute('role', 'status')
@@ -204,7 +231,7 @@ function card(row) {
     for (const seat of seats) {
       const taken = row.occupied.includes(seat)
       const node = button('', () => select(seat), 'seat' + (taken ? ' taken' : ''))
-      node.innerHTML = bike + num(seat)
+      node.textContent = num(seat)
       node.dataset.seat = seat
       node.disabled = !admin && (taken || row.state !== 'open' || row.started)
       node.setAttribute('aria-label', num(seat) + ' 號車，' + (taken ? '已預約' : '空位'))
@@ -213,7 +240,7 @@ function card(row) {
     }
     map.append(line)
   }
-  panel.append(map, el('p', '淺色 可選　深灰 已預約　暖橘 已選', 'legend'), message, selection)
+  panel.append(map, el('p', '白框 可預約　深灰 已預約　紅色 已選擇', 'legend'), message, selection)
   if (choices.has(row.id)) select(choices.get(row.id))
   if (!admin && row.occupied.length) {
     const cancel = el('details')
@@ -262,6 +289,7 @@ function card(row) {
   return panel
 }
 async function refresh(force = false) {
+  if (route === 'home') return
   if (!supabaseUrl || !supabaseKey) {
     if (!force) return
     const panel = el('section', '', 'panel')
@@ -311,9 +339,17 @@ async function refresh(force = false) {
       root.append(editor)
     }
     if (!rows.length) root.append(el('p', '目前沒有可顯示的課程。'))
-    const grid = el('section', '', 'grid')
-    for (const row of rows) grid.append(card(row))
-    root.append(grid)
+    if (admin) {
+      const grid = el('section', '', 'grid')
+      for (const row of rows) grid.append(card(row))
+      root.append(grid)
+    } else {
+      const row = rows.find(item => item.id === selected)
+      if (!row) selected = null
+      if (row) {
+        root.append(button('← 返回課程列表', () => { selected = null; void refresh(true) }, 'back'), card(row))
+      } else if (rows.length) root.append(courseList(rows))
+    }
   } catch (error) {
     if (version !== routeVersion) return
     if (admin && error.status === 401) {
@@ -336,14 +372,26 @@ async function refresh(force = false) {
 }
 function showRoute() {
   routeVersion++
-  admin = location.hash === '#admin'
-  title.textContent = admin ? '課程管理' : '飛輪訂位'
-  document.title = 'THE FERRYMAN · ' + title.textContent
-  modeLink.href = admin ? '#booking' : '#admin'
-  modeLink.textContent = admin ? '返回訂位' : '管理者'
+  route = location.hash === '#admin' ? 'admin' : location.hash === '#booking' ? 'booking' : 'home'
+  admin = route === 'admin'
+  document.body.className = 'route-' + route
+  if (route === 'home') {
+    document.title = 'THE FERRYMAN · 飛輪訂位'
+    modeLink.href = '#admin'
+    modeLink.textContent = '管理者'
+  } else {
+    title.textContent = ''
+    title.append(admin ? '課程管理' : '課程訂位')
+    if (!admin) title.append(el('small', 'FIND YOUR RIDE.'))
+    document.title = 'THE FERRYMAN · ' + (admin ? '課程管理' : '課程訂位')
+    modeLink.href = '#home'
+    modeLink.textContent = '返回首頁'
+  }
+  window.scrollTo(0, 0)
   choices.clear()
   feedback.clear()
   editing = null
+  selected = null
   rendered = ''
   root.replaceChildren()
   notice.textContent = ''
