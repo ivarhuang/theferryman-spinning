@@ -1,3 +1,4 @@
+import { createSmoke } from './smoke.js?v=6'
 const root = document.querySelector('#app')
 const notice = document.querySelector('#notice')
 const title = document.querySelector('#page-title')
@@ -156,32 +157,76 @@ const saveClass = (row, change) => rpc('admin_save_class', {
   p_id: row.id ?? null, p_date: row.date, p_start: row.start, p_end: row.end,
   p_state: row.state, p_instructor: row.instructor ?? '', ...Object.fromEntries(Object.entries(change).map(([k, v]) => ['p_' + k, v]))
 })
-const dayFormat = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit' })
-const weekdayFormat = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', weekday: 'narrow' })
+const monthName = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Taipei', month: 'long' })
+const weekdayName = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Taipei', weekday: 'long' })
+const revealed = new Set()
+let observer
 function courseList(rows) {
-  const list = el('ul', '', 'courses')
-  const head = el('li', '', 'head')
-  for (const label of ['日期', '時間', '課程', '狀態', '操作']) head.append(el('span', label))
-  list.append(head)
+  const wrap = el('section', '', 'rides')
+  const intro = el('header', '', 'ride-intro')
+  const line = el('h1', '', 'mask')
+  line.append(el('span', 'Find Your Ride.'))
+  intro.append(el('p', '/ THE NEXT RIDE', 'next'), line, el('p', '課程訂位', 'zh'))
+  wrap.append(intro)
+  observer?.disconnect()
+  observer = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
+    for (const entry of entries) if (entry.isIntersecting) {
+      entry.target.classList.add('in')
+      revealed.add(Number(entry.target.dataset.id))
+      observer.unobserve(entry.target)
+    }
+  }, { threshold: .25 }) : null
   for (const row of rows) {
     const day = new Date(row.date + 'T00:00:00+08:00')
     const left = 10 - row.occupied.length
-    const item = el('li')
-    const name = el('span', 'INDOOR CYCLING', 'name')
-    if (row.instructor) name.append(el('small', '教練 ' + row.instructor))
-    const full = row.occupied.length >= 10
+    const full = left <= 0
     const open = row.state === 'open' && !full
-    item.append(el('span', dayFormat.format(day) + '（' + weekdayFormat.format(day) + '）', 'date'),
-      el('span', row.start + '–' + row.end, 'time'), name,
-      el('span', full ? '已額滿' : row.state === 'open' ? '剩餘 ' + left + ' 個車位' : '暫停訂位',
-        'state' + (full ? ' full' : left <= 3 && open ? ' low' : '')))
-    const action = button(open ? '立即預約' : full ? '客滿（停用）' : '停用', () => { selected = row.id; void refresh(true) }, open ? 'go' : '')
+    const ride = el('article', '', 'ride' + (revealed.has(row.id) || !observer ? ' in still' : ''))
+    ride.dataset.id = row.id
+    const when = el('div', '', 'when')
+    const number = el('p', '', 'day')
+    number.append(el('span', String(Number(row.date.slice(8)))))
+    when.append(el('p', monthName.format(day).toUpperCase(), 'month'), number,
+      el('p', weekdayName.format(day).toUpperCase() + ' / ' + row.date.slice(0, 4), 'dow'))
+    const what = el('div', '', 'what')
+    what.append(el('p', 'UPCOMING SESSION', 'k'), el('h2', 'INDOOR CYCLING'),
+      el('p', row.start + ' - ' + row.end, 'time'))
+    if (row.instructor) what.append(el('p', 'COACH / ' + row.instructor.toUpperCase(), 'coach'))
+    const seats = el('div', '', 'seats')
+    const bar = el('div', '', 'bar')
+    for (let i = 0; i < 10; i++) bar.append(el('i', '', i < left ? 'free' : ''))
+    seats.append(bar, el('p', full ? '已額滿' : row.state === 'open' ? left + ' / 10　車位可預約' : '暫停訂位'))
+    what.append(seats)
+    const action = button(open ? '立即預約' : full ? '客滿（停用）' : '暫停訂位', () => {
+      selected = row.id
+      syncView()
+      window.scrollTo(0, 0)
+      void refresh(true)
+    }, 'reserve')
     action.disabled = !open
-    item.append(action)
-    list.append(item)
+    what.append(action)
+    ride.append(when, el('span', '', 'rule'), what)
+    wrap.append(ride)
+    observer?.observe(ride)
   }
-  return list
+  return wrap
 }
+const smokeCanvas = document.querySelector('#smoke')
+let smoke = null
+let smokeFailed = false
+function syncView() {
+  const list = route === 'booking' && selected == null
+  document.body.classList.toggle('booking-list', list)
+  if (list && !smoke && !smokeFailed) {
+    smoke = createSmoke(smokeCanvas, () => { smokeFailed = true; document.body.classList.add('no-webgl') })
+    if (!smoke) smokeFailed = true
+  }
+  smokeCanvas.hidden = !list || smokeFailed
+  if (list && smoke) smoke.start()
+  else smoke?.stop()
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) smoke?.stop(); else syncView() })
+window.addEventListener('resize', () => { if (smoke && matchMedia('(prefers-reduced-motion: reduce)').matches) smoke.draw() })
 function card(row) {
   const panel = el('article', '', 'panel')
   panel.append(el('h3', dates.format(new Date(row.date + 'T00:00:00+08:00'))),
@@ -345,9 +390,9 @@ async function refresh(force = false) {
       root.append(grid)
     } else {
       const row = rows.find(item => item.id === selected)
-      if (!row) selected = null
+      if (!row && selected != null) { selected = null; syncView() }
       if (row) {
-        root.append(button('← 返回課程列表', () => { selected = null; void refresh(true) }, 'back'), card(row))
+        root.append(button('← 返回課程列表', () => { selected = null; revealed.clear(); syncView(); void refresh(true) }, 'back'), card(row))
       } else if (rows.length) root.append(courseList(rows))
     }
   } catch (error) {
@@ -392,6 +437,8 @@ function showRoute() {
   feedback.clear()
   editing = null
   selected = null
+  revealed.clear()
+  syncView()
   rendered = ''
   root.replaceChildren()
   notice.textContent = ''

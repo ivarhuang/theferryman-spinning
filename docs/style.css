@@ -53,20 +53,11 @@ h2{margin:0 0 .8rem;font:italic 800 1.5rem/1.1 var(--display);text-transform:upp
 .panel{background:var(--panel);border:1px solid var(--line);padding:1.4rem;margin-bottom:1.2rem}
 .meta,.legend{color:var(--muted);font-size:.88rem}.legend{text-align:center}
 .back{margin-bottom:1.2rem}
-/* course list */
-.courses{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
-.courses li{display:grid;grid-template-columns:1.1fr .7fr 1.4fr 1.2fr auto;gap:1rem;align-items:center;padding:1.15rem .5rem;border-bottom:1px solid var(--line)}
-.courses .head{background:var(--panel2);font-size:.8rem;letter-spacing:.14em;color:var(--muted);padding:.8rem .5rem}
-.courses .name{font:italic 700 .95rem var(--display);letter-spacing:.22em}.courses .name small{display:block;color:var(--muted);letter-spacing:.06em;font:500 .8rem "Helvetica Neue",Arial,sans-serif}
-.courses .date{font-weight:700;font-size:1.05rem}.courses .state.full{color:var(--muted)}.courses .state.low{color:var(--red)}
-.courses button{min-width:8.5rem}
 /* buttons & forms */
 button,input,select{font:inherit;min-height:2.75rem;border-radius:0}
 button{cursor:pointer;padding:.45rem 1.1rem;background:transparent;color:var(--white);border:1px solid #6a6a6a;font-weight:600;letter-spacing:.06em;transition:background .2s,border-color .2s,color .2s}
 button:hover:not(:disabled){border-color:var(--white)}button:disabled{cursor:not-allowed;color:#6d6d6d;border-color:#333}
-button.primary,.courses button.go{background:var(--red);border-color:var(--red);color:var(--white);font-weight:800}
-button.primary:hover:not(:disabled),.courses button.go:hover{background:#ff4752;border-color:#ff4752}
-.danger{color:#ff8f96;border-color:#7a2a30}
+button.primary,button.primary:hover:not(:disabled),.danger{color:#ff8f96;border-color:#7a2a30}
 form{display:grid;gap:.75rem;margin-top:1rem}label{display:grid;gap:.25rem;font-size:.88rem;color:#d4d4d4}
 input,select{width:100%;padding:.45rem .7rem;background:#0b0b0b;border:1px solid #4a4a4a;color:var(--white)}input:focus,select:focus{border-color:var(--red)}
 .actions{display:flex;gap:.55rem;flex-wrap:wrap;margin:.7rem 0}
@@ -85,9 +76,58 @@ details{border-top:1px solid var(--line);padding-top:.8rem;margin-top:1.1rem}sum
 @media (max-width:760px){
 header.site{padding:1rem 1.2rem}.brand{letter-spacing:.3em;font-size:.95rem}
 main{padding:0 1rem 3rem}.page-head{padding:2rem 0 1.4rem}
-.courses .head{display:none}
-.courses li{grid-template-columns:1fr auto;gap:.3rem .8rem;padding:1.1rem .2rem}
-.courses .date{grid-column:1}.courses .time{grid-column:1;color:var(--muted)}.courses .name{grid-column:1}.courses .state{grid-column:1}
-.courses li button{grid-column:2;grid-row:1 / span 4;align-self:center;min-width:6.5rem}
 .row{gap:.45rem}
+}
+
+/* ===== 課程訂位（煙霧版）===== */
+#smoke{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;display:block}
+#smoke[hidden]{display:none}
+body.booking-list{--red:#d91f2d;background:#0c0c0c url(./assets/smoke-static.svg) center/cover fixed;color:#f2f2f2}
+body.booking-list::after{content:"";position:fixed;inset:-50%;z-index:2;pointer-events:none;background:url(./assets/grain.svg);opacity:.07;mix-blend-mode:overlay;animation:grain .9s steps(6) infinite}
+@keyframes grain{0%{transform:translate(0,0)}20%{transform:translate(-3%,2%)}40%{transform:translate(2%,-3%)}60%{transform:translate(-2%,-1%)}80%{transform:translate(3%,3%)}100%{transform:translate(0,0)}}
+.booking-list header.site{background:transparent;border:0;padding:clamp(1.2rem,3vw,2.2rem) clamp(1.2rem,5vw,5rem);z-index:4}
+.booking-list .brand{letter-spacing:.14em;font-size:1.05rem}
+.booking-list .admin-link{border:0;padding:.4rem 0;font-weight:500;letter-spacing:.08em;font-size:.95rem}
+.booking-list .admin-link:hover{background:transparent;color:var(--red)}
+.booking-list .page-head{display:none}
+.booking-list main{position:relative;z-index:1;max-width:none;padding:0 clamp(1.2rem,5vw,5rem) 4rem}
+.rides{max-width:80rem;margin:0 auto}
+.ride-intro{padding:clamp(1.2rem,4vh,3rem) 0 clamp(1rem,2.5vh,2rem)}
+.ride-intro .next{margin:0 0 .6rem;color:var(--red);font:italic 800 clamp(.95rem,1.4vw,1.15rem)/1 var(--display);letter-spacing:.08em;text-transform:uppercase}
+.mask{margin:0;overflow:hidden;padding:0 .4rem .5rem 0}
+.mask span{display:block;font:italic 800 clamp(3rem,min(8.6vw,13svh),7.6rem)/.95 var(--display);text-transform:uppercase;letter-spacing:-.005em;animation:up 1.1s cubic-bezier(.2,.8,.2,1) .15s both}
+@keyframes up{from{transform:translateY(108%)}to{transform:none}}
+.ride-intro .zh{margin:.4rem 0 0;color:#bdbdbd;font-size:clamp(1rem,1.5vw,1.25rem);letter-spacing:.1em;animation:fadeup .8s .7s both}
+@keyframes fadeup{from{opacity:0;transform:translateY(.8rem)}to{opacity:1;transform:none}}
+.ride{display:grid;grid-template-columns:minmax(0,1.05fr) 1px minmax(0,1fr);gap:clamp(1.5rem,5vw,5rem);align-items:center;min-height:min(32rem,64svh);padding:clamp(1.4rem,4vh,3rem) 0;border-top:1px solid rgba(255,255,255,.1)}
+.rule{align-self:stretch;background:linear-gradient(transparent,rgba(255,255,255,.28),transparent)}
+.when{padding-left:clamp(.4rem,2vw,2rem)}
+.when .month{margin:0;font-size:clamp(.95rem,1.5vw,1.25rem);letter-spacing:.16em;color:#d6d6d6}
+.when .day{margin:0;overflow:hidden;line-height:.86;padding:0 .3em .06em 0}
+.when .day span{display:block;font:italic 800 clamp(8rem,min(24vw,36svh),21rem)/.86 var(--display);letter-spacing:-.02em;background:linear-gradient(170deg,#9a9a9a 5%,#6d6d6d 55%,#4f4f4f);-webkit-background-clip:text;background-clip:text;color:transparent;animation:up 1.1s cubic-bezier(.2,.8,.2,1) .1s both}
+.when .dow{margin:.4rem 0 0;font-size:clamp(.9rem,1.4vw,1.15rem);letter-spacing:.14em;color:#d6d6d6}
+.what>*{animation:fadeup .8s cubic-bezier(.2,.7,.2,1) both}
+.what .k{margin:0 0 .5rem;color:#9b9b9b;font-size:.95rem;letter-spacing:.1em;animation-delay:.25s}
+.what h2{margin:0;font:italic 800 clamp(2.2rem,4.6vw,4rem)/1 var(--display);letter-spacing:.005em;animation-delay:.35s}
+.what .time{margin:.6rem 0 .5rem;font:600 clamp(1.8rem,3.4vw,3rem)/1.1 var(--display);letter-spacing:.02em;animation-delay:.45s}
+.what .coach{margin:0 0 1.4rem;color:#cfcfcf;font-size:clamp(.95rem,1.4vw,1.2rem);letter-spacing:.06em;animation-delay:.55s}
+.seats{display:flex;align-items:center;gap:1.2rem;margin-bottom:1.6rem;animation-delay:.65s}
+.seats p{margin:0;font-size:1rem;letter-spacing:.06em;color:#e6e6e6;white-space:nowrap}
+.bar{display:flex;gap:.3rem;flex:0 1 15rem}.bar i{flex:1;height:.28rem;background:#3a3a3a}.bar i.free{background:var(--red)}
+.reserve{position:relative;overflow:hidden;width:100%;min-height:3.6rem;padding:.8rem 1.6rem;background:var(--red);border:0;color:#fff;font-size:1.15rem;font-weight:700;letter-spacing:.14em;text-align:left;animation-delay:.8s;transition:background .25s,transform .25s}
+.reserve::after{content:"";position:absolute;inset:0 auto 0 0;width:38%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.38),transparent);transform:translateX(-140%) skewX(-18deg)}
+.reserve:hover:not(:disabled),.reserve:focus-visible{background:#ea2a39;transform:translateY(-1px)}
+.reserve:hover:not(:disabled)::after,.reserve:focus-visible::after{transform:translateX(330%) skewX(-18deg);transition:transform .8s cubic-bezier(.3,.6,.2,1)}
+.reserve:disabled{background:#2a2a2a;color:#8a8a8a}
+.ride:not(.in) .day span,.ride:not(.in) .what>*{animation-play-state:paused}
+.ride.still .day span,.ride.still .what>*{animation-duration:.01s;animation-delay:0s}
+body.no-webgl #smoke{display:none}
+@media (max-width:760px){
+.booking-list header.site{padding:1rem 1.2rem}
+.booking-list main{padding:0 1.2rem 3rem}
+.ride{grid-template-columns:1fr;gap:1.4rem;min-height:0;padding:2rem 0 2.4rem}
+.rule{display:none}.when{padding-left:0}
+.when .day span{font-size:clamp(8rem,46vw,13rem)}
+.seats{flex-wrap:wrap;gap:.6rem}.bar{flex-basis:100%}
+.reserve{min-height:3.8rem}
 }
